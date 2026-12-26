@@ -44,6 +44,24 @@ jobs:
       - name: Installer les dépendances
         run: |
           cd "$APP_DIR"
+          # L'APK charge le site en ligne : seuls les paquets Android sont nécessaires
+          cat > package.json <<'JSON'
+          {
+            "name": "vaygo-apk",
+            "private": true,
+            "dependencies": {
+              "@capacitor/core": "^7.0.0",
+              "@capacitor/android": "^7.0.0",
+              "@capacitor/geolocation": "^7.0.0",
+              "@capacitor/network": "^7.0.0"
+            },
+            "devDependencies": {
+              "@capacitor/cli": "^7.0.0",
+              "typescript": "^5.9.0"
+            }
+          }
+          JSON
+          rm -f package-lock.json
           npm install --no-audit --no-fund
 
       - name: Générer le projet Android
