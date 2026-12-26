@@ -64,6 +64,12 @@ jobs:
           rm -f package-lock.json
           npm install --no-audit --no-fund
 
+      - name: Garder l'écran dans les marges du téléphone
+        run: |
+          cd "$APP_DIR"
+          sed -i 's#^\( *\)webDir: "out",#&\n\1android: { adjustMarginsForEdgeToEdge: "force" },#' capacitor.config.ts
+          grep -q adjustMarginsForEdgeToEdge capacitor.config.ts
+
       - name: Générer le projet Android
         run: |
           cd "$APP_DIR"
@@ -84,6 +90,24 @@ jobs:
           fi
           MANIFEST=android/app/src/main/AndroidManifest.xml
           sed -i 's#</manifest>#    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n</manifest>#' "$MANIFEST"
+
+      - name: Taille du texte normale
+        run: |
+          cd "$APP_DIR"
+          cat > android/app/src/main/java/ga/vaygo/app/MainActivity.java <<'JAVA'
+          package ga.vaygo.app;
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getBridge().getWebView().getSettings().setTextZoom(100);
+              }
+          }
+          JAVA
 
       - name: Synchroniser Capacitor
         run: |
