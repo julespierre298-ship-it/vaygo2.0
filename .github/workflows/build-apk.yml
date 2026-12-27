@@ -22,9 +22,8 @@ jobs:
         run: |
           if [ ! -f package.json ]; then
             ZIP=$(find . -maxdepth 2 -type f -name "*.zip" | head -n 1)
-
             if [ -z "$ZIP" ]; then
-              echo "Aucun fichier ZIP trouvé"
+              echo "ZIP introuvable"
               exit 1
             fi
 
@@ -32,7 +31,6 @@ jobs:
             unzip -oq "$ZIP" -d extracted
 
             PACKAGE=$(find extracted -name package.json | head -n 1)
-
             if [ -z "$PACKAGE" ]; then
               echo "package.json introuvable"
               exit 1
@@ -68,6 +66,11 @@ jobs:
       - name: Generate Android project
         run: npx cap add android
 
+      - name: Create Android assets directories
+        run: |
+          mkdir -p android/app/src/main/assets/public
+          mkdir -p android/app/src/main/res
+
       - name: Sync Android
         run: npx cap sync android
 
@@ -77,15 +80,16 @@ jobs:
             cp -R android-icon-res/* android/app/src/main/res/
           fi
 
-      - name: Build APK
+      - name: Build VAYGO APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Upload APK
+      - name: Upload VAYGO APK
         uses: actions/upload-artifact@v4
         with:
           name: VAYGO-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
           retention-days: 14
