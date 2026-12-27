@@ -1,60 +1,65 @@
-name: Build APK VAYGO
+name: Build VAYGO APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
-  apk:
+  build-apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 20
+          cache: npm
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
 
-      - name: Décompresser le projet
-        run: |
-          ZIP=$(ls -t *.zip | head -n 1)
-          unzip -q "$ZIP" -d work
-          CONFIG=$(find work -name capacitor.config.ts -not -path '*/node_modules/*' | head -n 1)
-          test -n "$CONFIG"
-          echo "APP_DIR=$(dirname "$CONFIG")" >> "$GITHUB_ENV"
+      - name: Set VAYGO website URL
+        run: echo "CAPACITOR_SERVER_URL=https://vaygoga.netlify.app" >> "$GITHUB_ENV"
 
-      - name: Installer les dépendances
-        run: |
-          cd "$APP_DIR"
-          npm install --no-audit --no-fund
-          npm install --no-audit --no-fund @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/geolocation@^7 @capacitor/network@^7
-          if [ -f google-services.json ]; then
-            npm install --no-audit --no-fund @capacitor/push-notifications@^7
-          fi
+      - name: Install dependencies
+        run: npm install
 
-      - name: Créer le projet Android
-        run: |
-          cd "$APP_DIR"
-          mkdir -p out
-          echo '<!doctype html><meta charset="utf-8"><title>VAYGO</title>' > out/index.html
-          npx cap add android
-          if [ -f google-services.json ]; then cp google-services.json android/app/; fi
-          sed -i 's#</manifest>#<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n</manifest>#' android/app/src/main/AndroidManifest.xml
-          npx cap sync android
+      - name: Generate Android project
+        env:
+          CAPACITOR_SERVER_URL: https://vaygoga.netlify.app
+        run: npx cap add android
 
-      - name: Compiler l'APK
+      - name: Apply VAYGO launcher icon
         run: |
-          cd "$APP_DIR/android"
+          mkdir -p android/app/src/main/res
+          cp -R android-icon-res/* android/app/src/main/res/
+          # Keep the app label and package identifier consistent.
+          sed -i 's#<string name="app_name">.*</string>#<string name="app_name">VAYGO</string>#' android/app/src/main/res/values/strings.xml
+
+      - name: Sync Capacitor
+        env:
+          CAPACITOR_SERVER_URL: https://vaygoga.netlify.app
+        run: npx cap sync android
+
+      - name: Build debug APK
+        working-directory: android
+        run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/VAYGO.apk"
+          ./gradlew assembleDebug
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload VAYGO APK
+        uses: actions/upload-artifact@v4
         with:
           name: VAYGO-APK
-          path: VAYGO.apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
