@@ -1,130 +1,60 @@
-name: Build VAYGO APK
+name: Build APK VAYGO
 
 on:
   workflow_dispatch:
   push:
-
-permissions:
-  contents: read
-
-env:
-  CAPACITOR_SERVER_URL: https://vaygo241.netlify.app
+    branches: [main, master]
 
 jobs:
-  build-apk:
+  apk:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Décompresser le ZIP
-        run: |
-          ZIP=$(ls -t ./*.zip 2>/dev/null | head -n 1)
-          if [ -z "$ZIP" ]; then
-            echo "::error::Aucun fichier .zip à la racine du dépôt"; exit 1
-          fi
-          unzip -q -o "$ZIP" -d "$RUNNER_TEMP/src"
-          CONFIG=$(find "$RUNNER_TEMP/src" -name capacitor.config.ts -not -path '*/node_modules/*' | head -n 1)
-          if [ -z "$CONFIG" ]; then
-            echo "::error::capacitor.config.ts introuvable dans le ZIP"; exit 1
-          fi
-          echo "APP_DIR=$(dirname "$CONFIG")" >> "$GITHUB_ENV"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
 
+      - name: Décompresser le projet
+        run: |
+          ZIP=$(ls -t *.zip | head -n 1)
+          unzip -q "$ZIP" -d work
+          CONFIG=$(find work -name capacitor.config.ts -not -path '*/node_modules/*' | head -n 1)
+          test -n "$CONFIG"
+          echo "APP_DIR=$(dirname "$CONFIG")" >> "$GITHUB_ENV"
+
       - name: Installer les dépendances
         run: |
           cd "$APP_DIR"
-          # L'APK charge le site en ligne : seuls les paquets Android sont nécessaires
-          cat > package.json <<'JSON'
-          {
-            "name": "vaygo-apk",
-            "private": true,
-            "dependencies": {
-              "@capacitor/core": "^7.0.0",
-              "@capacitor/android": "^7.0.0",
-              "@capacitor/geolocation": "^7.0.0",
-              "@capacitor/network": "^7.0.0"
-            },
-            "devDependencies": {
-              "@capacitor/cli": "^7.0.0",
-              "typescript": "^5.9.0"
-            }
-          }
-          JSON
-          rm -f package-lock.json
           npm install --no-audit --no-fund
+          npm install --no-audit --no-fund @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/geolocation@^7 @capacitor/network@^7
+          if [ -f google-services.json ]; then
+            npm install --no-audit --no-fund @capacitor/push-notifications@^7
+          fi
 
-      - name: Garder l'écran dans les marges du téléphone
-        run: |
-          cd "$APP_DIR"
-          sed -i 's#^\( *\)webDir: "out",#&\n\1android: { adjustMarginsForEdgeToEdge: "force" },#' capacitor.config.ts
-          grep -q adjustMarginsForEdgeToEdge capacitor.config.ts
-
-      - name: Générer le projet Android
+      - name: Créer le projet Android
         run: |
           cd "$APP_DIR"
           mkdir -p out
-          echo '<!doctype html><meta charset="utf-8"><title>VAYGO</title><p>Chargement de VAYGO…</p>' > out/index.html
-          rm -rf android
+          echo '<!doctype html><meta charset="utf-8"><title>VAYGO</title>' > out/index.html
           npx cap add android
-
-      - name: Icône et permissions GPS
-        run: |
-          cd "$APP_DIR"
-          RES=android/app/src/main/res
-          if [ -d android-icon-res ]; then
-            cp -R android-icon-res/* "$RES/"
-            for d in "$RES"/mipmap-*; do
-              if [ -f "$d/ic_launcher.png" ]; then cp "$d/ic_launcher.png" "$d/ic_launcher_round.png"; fi
-            done
-          fi
-          MANIFEST=android/app/src/main/AndroidManifest.xml
-          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n</manifest>#' "$MANIFEST"
-
-      - name: Taille du texte normale
-        run: |
-          cd "$APP_DIR"
-          cat > android/app/src/main/java/ga/vaygo/app/MainActivity.java <<'JAVA'
-          package ga.vaygo.app;
-
-          import android.os.Bundle;
-          import com.getcapacitor.BridgeActivity;
-
-          public class MainActivity extends BridgeActivity {
-              @Override
-              public void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-                  getBridge().getWebView().getSettings().setTextZoom(100);
-              }
-          }
-          JAVA
-
-      - name: Synchroniser Capacitor
-        run: |
-          cd "$APP_DIR"
+          if [ -f google-services.json ]; then cp google-services.json android/app/; fi
+          sed -i 's#</manifest>#<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n</manifest>#' android/app/src/main/AndroidManifest.xml
           npx cap sync android
 
       - name: Compiler l'APK
         run: |
           cd "$APP_DIR/android"
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/VAYGO.apk"
 
-      - name: Publier l'APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: VAYGO-APK
           path: VAYGO.apk
-          if-no-files-found: error
-          retention-days: 14
