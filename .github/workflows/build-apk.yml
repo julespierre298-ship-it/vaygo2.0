@@ -21,7 +21,7 @@ jobs:
       - name: Extract VAYGO ZIP automatically
         run: |
           if [ ! -f package.json ]; then
-            ZIP=$(find . -maxdepth 2 -type f -name "*.zip" | head -n 1)
+            ZIP=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1)
             if [ -z "$ZIP" ]; then
               echo "ZIP introuvable"
               exit 1
@@ -58,27 +58,111 @@ jobs:
         run: |
           echo "CAPACITOR_SERVER_URL=https://vaygoga.netlify.app" >> $GITHUB_ENV
 
-      - name: Install Capacitor
+      - name: Install Capacitor and Sharp
         run: |
           npm install @capacitor/core@^7 @capacitor/android@^7 @capacitor/geolocation@^7 @capacitor/network@^7
           npm install -D @capacitor/cli@^7
+          npm install --no-save sharp
+
+      - name: Generate VAYGO logo from project SVG
+        run: |
+          mkdir -p icon-source
+          cat > icon-source/logo.svg <<'SVG'
+          <svg xmlns="http://www.w3.org/2000/svg" width="340" height="60" viewBox="0 0 340 60">
+            <g transform="translate(22,0) skewX(-8)">
+              <path d="M0 6H17L25 35L33 6H50L33 54H17L0 6Z" fill="#ffffff"/>
+              <path d="M58 54L76 6H93L111 54H93L89 43H77L73 54H58ZM80 32H86L83 20L80 32Z" fill="#ffffff"/>
+              <path d="M118 6H139L147 21L155 6H176L156 34V54H138V34L118 6Z" fill="#ffffff"/>
+              <path d="M232 16C226 8 217 4 207 4C193 4 184 15 184 30C184 45 194 56 209 56C220 56 229 52 235 47V28H209V40H220V41C217 43 213 44 209 44C202 44 198 38 198 30C198 22 202 16 209 16C214 16 218 18 221 22L232 16Z" fill="#ffffff"/>
+              <rect x="244" y="6" width="70" height="48" rx="24" fill="#ff6b4a"/>
+              <path d="M255 18H260L263.5 37H293" stroke="#ffffff" stroke-width="4" stroke-linecap="round" fill="none"/>
+              <path d="M261 23H297L293 34H265L261 23Z" stroke="#ffffff" stroke-width="3.4" fill="none"/>
+              <circle cx="269" cy="44" r="3.4" fill="#ffffff"/>
+              <circle cx="287" cy="44" r="3.4" fill="#ffffff"/>
+            </g>
+          </svg>
+          SVG
+
+      - name: Generate Android launcher icons
+        run: |
+          mkdir -p android-icon-res
+          node <<'NODE'
+          const sharp = require('sharp');
+          const fs = require('fs');
+          const path = require('path');
+
+          const green = '#0b5d3b';
+          const logo = fs.readFileSync('icon-source/logo.svg');
+
+          async function make() {
+            const sizes = [
+              ['mdpi',48], ['hdpi',72], ['xhdpi',96],
+              ['xxhdpi',144], ['xxxhdpi',192]
+            ];
+
+            for (const [density,size] of sizes) {
+              const dir = `android-icon-res/mipmap-${density}`;
+              fs.mkdirSync(dir,{recursive:true});
+
+              const background = Buffer.from(
+                `<svg width="${size}" height="${size}">
+                <rect width="100%" height="100%" fill="${green}"/>
+                <g transform="translate(${size*.06},${size*.42}) scale(${size*.00258})">
+                ${logo.toString().replace(/<svg[^>]*>|<\/svg>/g,'')}
+                </g></svg>`
+              );
+
+              await sharp(background)
+                .png()
+                .toFile(`${dir}/ic_launcher.png`);
+
+              const fgSize = size*2;
+              const foreground = Buffer.from(
+                `<svg width="${fgSize}" height="${fgSize}">
+                <g transform="translate(${fgSize*.105},${fgSize*.43}) scale(${fgSize*.0019})">
+                ${logo.toString().replace(/<svg[^>]*>|<\/svg>/g,'')}
+                </g></svg>`
+              );
+
+              await sharp(foreground)
+                .png()
+                .toFile(`${dir}/ic_launcher_foreground.png`);
+            }
+
+            fs.mkdirSync('android-icon-res/values',{recursive:true});
+            fs.mkdirSync('android-icon-res/mipmap-anydpi-v26',{recursive:true});
+
+            fs.writeFileSync(
+              'android-icon-res/values/ic_launcher_background.xml',
+              `<resources><color name="ic_launcher_background">${green}</color></resources>`
+            );
+
+            fs.writeFileSync(
+              'android-icon-res/mipmap-anydpi-v26/ic_launcher.xml',
+              `<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background"/>
+              <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+              </adaptive-icon>`
+            );
+          }
+
+          make().catch(e => { console.error(e); process.exit(1); });
+          NODE
 
       - name: Generate Android project
         run: npx cap add android
 
-      - name: Create Android assets directories
+      - name: Prepare Android assets
         run: |
           mkdir -p android/app/src/main/assets/public
           mkdir -p android/app/src/main/res
 
-      - name: Sync Android
+      - name: Synchronize Capacitor
         run: npx cap sync android
 
-      - name: Apply VAYGO icon
+      - name: Install VAYGO launcher icon
         run: |
-          if [ -d android-icon-res ]; then
-            cp -R android-icon-res/* android/app/src/main/res/
-          fi
+          cp -R android-icon-res/* android/app/src/main/res/
 
       - name: Build VAYGO APK
         working-directory: android
